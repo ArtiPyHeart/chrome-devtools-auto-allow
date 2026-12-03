@@ -1,134 +1,30 @@
 # Chrome CDP Auto Allow
 
-一个用于 macOS 的小工具：自动点击 Chrome DevTools Protocol 远程调试确认弹窗里的 `允许`。
+macOS 菜单栏工具，为 `chrome-devtools-mcp --autoConnect` 自动点击 Google Chrome 原生「允许远程调试」确认框。使用你已经打开的 Chrome 实例。支持英文和简体中文的 Chrome 界面。
 
-当 Codex、Claude Code、Playwright、`chrome-devtools-mcp` 等工具通过 CDP 连接 Chrome 时，Chrome 可能会弹出类似这样的确认框：
+## 安装和使用
 
-```text
-Allow remote debugging?
-要允许远程调试吗？
-```
+1. 确认已安装 Xcode Command Line Tools，然后在仓库目录运行 `./scripts/install.sh`。安装器会编译并签名本地 App，安装到 `~/Applications/CDP Auto Allow.app`，并将它设为登录时启动。
+2. 打开「系统设置 → 隐私与安全性 → 辅助功能」。macOS 27.2 中该页面叫「设备控制和数据访问」。点「+」，按 `Cmd+Shift+G`，输入 `~/Applications/CDP Auto Allow.app`，添加后打开开关。也可以运行 `./scripts/grant-permission.sh` 跳转到设置。
+3. 点菜单栏的「CDP 关」，选择「开启自动批准」。App 每次启动时默认暂停。调试完成后可在菜单中暂停或退出。
+4. 在 Chrome 的 `chrome://inspect/#remote-debugging` 启用远程调试。使用已经配置 `--autoConnect` 的 Agent 调用 Chrome DevTools MCP 的 `list_pages`。菜单会显示本次运行已批准的次数。
 
-这个项目会在本机后台监听 Chrome 的 macOS Accessibility UI 树，识别到 Chrome DevTools、CDP、MCP 或远程调试相关弹窗后，自动点击 `Allow` / `允许`。
+Chrome 弹窗没有提供可核验的连接方身份。开启期间，只要 Chrome 显示这个调试确认框，App 就会批准点击所对应的连接请求。只在信任当前使用环境时开启，因为调试客户端可以访问正在使用的 Chrome 会话。
 
-## 适用场景
+## 匹配范围
 
-- Codex 或 Claude Code 需要通过 Chrome CDP 自动化浏览器。
-- `chrome-devtools-mcp` 每次连接 Chrome 都弹确认框。
-- Mac mini、远程 Mac、无人值守机器上没有人手动点确认。
-- 你明确接受在自己电脑上自动批准 Chrome 远程调试连接的风险。
+App 通过 macOS 辅助功能 API 检查 Google Chrome 的原生模态窗口与附属弹窗。弹窗稳定显示后，只有标题、正文和同一弹窗内唯一可用的「允许」按钮都匹配时，才按下该按钮。同一个弹窗只尝试一次，后续弹窗独立处理。窗口大小、网页文本和键盘焦点不参与判断。
 
-## 原理
+## 检查和卸载
 
-这个工具不修改 Chrome，也不破解 Chrome 的安全机制。
+- `./scripts/doctor.sh` 检查 App 签名和 LaunchAgent 状态。权限和开启状态可在菜单中确认。
+- 用 `log show --last 10m --predicate 'subsystem == "com.local.CDPAutoAllow"'` 查看批准成功和辅助功能错误码。日志不包含窗口标题或弹窗正文。
+- 需要重装时运行 `./scripts/install.sh`。只有 App 源码、编译参数或 Info.plist 改变，或现有签名无效时才重建。重建会改变本地签名，系统可能继续显示旧条目的开关已打开。若菜单提示需要权限，在权限列表中选中旧条目并点击「−」，再用「+」添加已安装的 App 并开启权限。菜单若仍显示旧状态，退出 App 后用 Finder 重新打开。
+- 运行 `./scripts/uninstall.sh` 停止登录启动项，并把 App 和启动配置移入系统回收站。辅助功能授权可在系统设置中撤销。
 
-它做的事情很简单：
+## 开发验证
 
-1. `scripts/cdp-auto-allow.scpt` 作为一个 AppleScript 循环运行。
-2. 通过 macOS `System Events` 读取 Chrome 的 Accessibility UI 树。
-3. 扫描 `Google Chrome`、`Google Chrome Canary` 和 `Chromium` 的窗口。
-4. 如果窗口文本里出现 `remote debugging`、`DevTools`、`CDP`、`MCP`、`远程调试` 等关键词，就认为这是目标弹窗。
-5. 递归查找按钮，匹配 `Allow`、`允许`、`允許`、`OK`、`确定` 等按钮文本。
-6. 找到后调用 macOS Accessibility 的点击动作。
-
-安装脚本会把 AppleScript 编译成 `CDP Auto Allow.app`，给它设置固定 Bundle ID，并注册成当前用户的 LaunchAgent。
-
-## 安装
-
-```bash
-chmod +x scripts/install.sh scripts/uninstall.sh
-./scripts/install.sh
-```
-
-安装后需要授予 Accessibility 权限：
-
-1. 打开 `System Settings`。
-2. 进入 `Privacy & Security > Accessibility`。
-3. 添加或启用 `CDP Auto Allow.app`。
-4. 如果列表里没有出现，点击 `+`，按 `Cmd+Shift+G`，粘贴安装脚本输出的 app 路径。
-
-> 为什么授权 `CDP Auto Allow.app` 而不是 `/usr/bin/osascript`？
->
-> 裸 `osascript` 是 Apple 签名的系统二进制，没有 Team ID。每次 macOS 更新重签后，TCC.db 里 `com.apple.osascript` 的条目就会失效，需要重新授权。
->
-> `CDP Auto Allow.app` 是项目自带的 .app bundle，Bundle ID 是 `com.local.CDPAutoAllow`，**macOS 更新不会动它**。你给它授权一次，TCC.db 里的条目会一直生效。
-
-## 验证
-
-查看 LaunchAgent 是否运行：
-
-```bash
-launchctl list com.local.cdp-auto-allow
-```
-
-查看日志：
-
-```bash
-tail -f /tmp/cdp-auto-allow.debug.log
-```
-
-手动 dry-run：
-
-```bash
-osascript scripts/cdp-auto-allow.scpt --dry-run
-```
-
-如果此时 Chrome 正显示远程调试确认弹窗，日志里应该能看到匹配提示，但 dry-run 不会真正点击。
-
-## 卸载
-
-```bash
-./scripts/uninstall.sh
-```
-
-你也可以在 `Privacy & Security > Accessibility` 里移除 `CDP Auto Allow.app`。
-
-## 自定义匹配词
-
-如果你的 Chrome 语言不是英文或中文，弹窗文字可能不同。
-
-可以修改 [scripts/cdp-auto-allow.scpt](scripts/cdp-auto-allow.scpt) 里的两个列表：
-
-```applescript
-property allowButtonNames : {"Allow", "允许", "允許", "OK", "Ok", "确定", "確認", "好"}
-property requiredTerms : {"debug", "DevTools", "Developer Tools", "remote debugging", "CDP", "chrome-devtools", "MCP", "远程调试"}
-```
-
-修改后重新运行：
-
-```bash
-./scripts/install.sh
-```
-
-## 安全说明
-
-这个工具有明确的安全风险，请只在你信任的本机环境使用：
-
-- Accessibility 权限允许它读取并点击本机 UI。
-- CDP 连接可以控制浏览器页面、读取页面状态，能力很强。
-- 不建议在包含敏感登录态的日常 Chrome Profile 上无脑开启。
-- 建议把 CDP endpoint 绑定到 `127.0.0.1`。
-- 更安全的做法是使用专门的自动化 Chrome Profile，而不是日常浏览器 Profile。
-
-如果你希望更保守，可以不要安装常驻服务，只在需要时手动运行：
-
-```bash
-osascript scripts/cdp-auto-allow.scpt
-```
-
-## 项目结构
-
-```text
-.
-├── launchd/
-│   └── com.local.cdp-auto-allow.plist
-├── scripts/
-│   ├── cdp-auto-allow.scpt
-│   ├── install.sh
-│   └── uninstall.sh
-├── LICENSE
-└── README.md
-```
+运行 `./scripts/test.sh` 检查真实弹窗的匹配规则，以及其他弹窗、缺失按钮和名称歧义等拒绝路径。该命令不需要辅助功能授权。
 
 ## License
 

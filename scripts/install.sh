@@ -1,97 +1,72 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_DIR="$ROOT_DIR/CDP Auto Allow.app"
-SCPT_SRC="$ROOT_DIR/scripts/cdp-auto-allow.scpt"
-PLIST_SRC="$ROOT_DIR/launchd/com.local.cdp-auto-allow.plist"
-PLIST_DST="$HOME/Library/LaunchAgents/com.local.cdp-auto-allow.plist"
-BUNDLE_ID="com.local.CDPAutoAllow"
-PLIST_BUDDY="/usr/libexec/PlistBuddy"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$HOME/Applications/CDP Auto Allow.app"
+PLIST="$HOME/Library/LaunchAgents/com.local.cdp-auto-allow.plist"
+DOMAIN="gui/$(/usr/bin/id -u)"
+SERVICE="$DOMAIN/com.local.cdp-auto-allow"
 
-# --- 是否需要重建 app bundle ---
-# hash 文件存在 bundle 外，避免破坏代码签名
-SCPT_HASH=$(md5 -q "$SCPT_SRC" 2>/dev/null || md5sum "$SCPT_SRC" | cut -d' ' -f1)
-HASH_FILE="$ROOT_DIR/.script-hash"
-NEED_BUILD=true
+# 先完成编译、签名和配置校验，再替换正在使用的版本。
+STAGE="$(/usr/bin/mktemp -d /tmp/cdp-auto-allow.XXXXXX)"
+trap '/bin/rm -rf "$STAGE"' EXIT
+STAGED_APP="$STAGE/CDP Auto Allow.app"
+STAGED_PLIST="$STAGE/com.local.cdp-auto-allow.plist"
+NEW_BUILD=true
+SWIFT_FLAGS=(-O -warnings-as-errors)
 
-if [[ -d "$APP_DIR" ]] && codesign --verify "$APP_DIR" 2>/dev/null; then
-  if [[ -f "$HASH_FILE" && "$(cat "$HASH_FILE")" == "$SCPT_HASH" ]]; then
-    NEED_BUILD=false
+# 安装脚本改动不影响 App 的签名，避免因此让 macOS 保存的授权失效。
+build_id="$(
+  cd "$ROOT"
+  { printf '%s\n' "${SWIFT_FLAGS[@]}"; /usr/bin/shasum -a 256 Sources/*.swift Sources/Info.plist; } |
+    /usr/bin/shasum -a 256
+)"
+if [[ -f "$APP/Contents/Resources/build-id" ]] &&
+   [[ "$(/bin/cat "$APP/Contents/Resources/build-id")" == "$build_id" ]] &&
+   /usr/bin/codesign --verify --strict "$APP" 2>/dev/null; then
+  NEW_BUILD=false
+fi
+
+if $NEW_BUILD; then
+  /bin/mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources"
+  /bin/cp "$ROOT/Sources/Info.plist" "$STAGED_APP/Contents/Info.plist"
+  /usr/bin/xcrun swiftc "${SWIFT_FLAGS[@]}" -module-cache-path "$STAGE/module-cache" \
+    "$ROOT"/Sources/*.swift -o "$STAGED_APP/Contents/MacOS/CDPAutoAllow"
+  /usr/bin/plutil -lint "$STAGED_APP/Contents/Info.plist"
+  printf '%s\n' "$build_id" > "$STAGED_APP/Contents/Resources/build-id"
+  /usr/bin/codesign --force --sign - "$STAGED_APP"
+  /usr/bin/codesign --verify --strict "$STAGED_APP"
+fi
+
+/bin/cp "$ROOT/launchd/com.local.cdp-auto-allow.plist" "$STAGED_PLIST"
+/usr/bin/plutil -insert ProgramArguments -string "$APP/Contents/MacOS/CDPAutoAllow" -append "$STAGED_PLIST"
+/usr/bin/plutil -lint "$STAGED_PLIST"
+
+if $NEW_BUILD || ! /usr/bin/cmp -s "$STAGED_PLIST" "$PLIST"; then
+  if /bin/launchctl print "$SERVICE" >/dev/null 2>&1; then
+    /bin/launchctl bootout "$SERVICE"
   fi
+  /bin/mkdir -p "$(dirname "$APP")" "$(dirname "$PLIST")"
+  if $NEW_BUILD; then
+    if [[ -e "$APP" ]]; then
+      /bin/bash "$ROOT/scripts/stop-app.sh" "$APP"
+      /bin/mv "$APP" "$STAGE/previous.app"
+    fi
+    if ! /bin/mv "$STAGED_APP" "$APP"; then
+      if [[ -d "$STAGE/previous.app" ]]; then /bin/mv "$STAGE/previous.app" "$APP"; fi
+      exit 1
+    fi
+  fi
+  /bin/mv -f "$STAGED_PLIST" "$PLIST"
 fi
 
-if $NEED_BUILD; then
-  echo "==> Building app bundle from $SCPT_SRC"
-  rm -rf "$APP_DIR"
-  osacompile -o "$APP_DIR" "$SCPT_SRC" >/dev/null
-
-  "$PLIST_BUDDY" -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$APP_DIR/Contents/Info.plist" 2>/dev/null \
-    || "$PLIST_BUDDY" -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP_DIR/Contents/Info.plist"
-
-  # NSUIElement=true：隐藏 Dock 图标，同时仍然接收 aevt/oapp 事件
-  # （LSBackgroundOnly 会阻止 on run 被调用，不能用）
-  "$PLIST_BUDDY" -c "Add :NSUIElement bool true" "$APP_DIR/Contents/Info.plist" 2>/dev/null \
-    || "$PLIST_BUDDY" -c "Set :NSUIElement true" "$APP_DIR/Contents/Info.plist"
-  "$PLIST_BUDDY" -c "Delete :LSBackgroundOnly" "$APP_DIR/Contents/Info.plist" 2>/dev/null || true
-
-  # ad-hoc 签名
-  codesign --force --deep --sign - "$APP_DIR" >/dev/null
-  codesign --verify --verbose "$APP_DIR" >/dev/null
-
-  # 记录当前脚本 hash（存在 bundle 外，不影响代码签名）
-  echo "$SCPT_HASH" > "$HASH_FILE"
-
-  REBUILT=true
+if /bin/launchctl print "$SERVICE" >/dev/null 2>&1; then
+  /bin/launchctl kickstart "$SERVICE"
 else
-  echo "==> App bundle up-to-date (script unchanged), skipping rebuild"
-  REBUILT=false
+  /bin/launchctl bootstrap "$DOMAIN" "$PLIST"
 fi
 
-# 杀掉旧 applet（避免重载时 open -W 挂接到旧进程）
-pkill -f "$APP_DIR/Contents/MacOS/applet" 2>/dev/null || true
-sleep 0.5
-
-# 部署 plist
-echo "==> Installing LaunchAgent"
-mkdir -p "$HOME/Library/LaunchAgents"
-sed -e "s#__APP_DIR__#$APP_DIR#g" "$PLIST_SRC" > "$PLIST_DST"
-launchctl unload "$PLIST_DST" >/dev/null 2>&1 || true
-launchctl load "$PLIST_DST"
-
-cat <<EOF
-
-Installed and started:
-  $PLIST_DST
-
-Running as:
-  open -W "$APP_DIR"
-  (Bundle ID: $BUNDLE_ID)
-
-EOF
-
-if $REBUILT; then
-  cat <<EOF
-*** App bundle was rebuilt (script changed) ***
-TCC CDHash 已变化，需要重新授权 Accessibility：
-
-  System Settings > Privacy & Security > Accessibility
-  1) 找到并删除旧的 "CDP Auto Allow" 条目（如有）
-  2) 点 + → Cmd+Shift+G → 粘贴：
-       $APP_DIR
-  3) 打开开关
-
-授权后 LaunchAgent 会自动重启，无需再跑 install.sh。
-EOF
-else
-  echo "App bundle 未变化，TCC 授权保持有效，无需重新授权。"
+printf '已安装 %s\n可运行 scripts/grant-permission.sh 打开权限设置并查看授权步骤。\n' "$APP"
+if $NEW_BUILD; then
+  printf '如果旧版已经获得授权，请在权限设置中移除旧条目并添加本次安装的 App。\n'
 fi
-
-cat <<EOF
-
-Logs:
-  /tmp/cdp-auto-allow.debug.log
-
-Uninstall:
-  $ROOT_DIR/scripts/uninstall.sh
-EOF
