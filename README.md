@@ -19,7 +19,7 @@ App 通过 macOS 辅助功能 API 检查 Google Chrome 的原生模态窗口与�
 
 - `./scripts/doctor.sh` 检查 App 签名和 LaunchAgent 状态。权限和开启状态可在菜单中确认。
 - 用 `log show --last 10m --predicate 'subsystem == "com.local.CDPAutoAllow"'` 查看批准成功和辅助功能错误码。日志不包含窗口标题或弹窗正文。
-- 需要重装时运行 `./scripts/install.sh`。只有 App 源码、编译参数或 Info.plist 改变，或现有签名无效时才重建。重建会改变本地签名，系统可能继续显示旧条目的开关已打开。若菜单提示需要权限，在权限列表中选中旧条目并点击「−」，再用「+」添加已安装的 App 并开启权限。菜单若仍显示旧状态，退出 App 后用 Finder 重新打开。
+- 需要重装时运行 `./scripts/install.sh`。只有 App 源码、编译参数、Info.plist 或内置图标改变，或现有签名无效时才重建。重建会改变本地签名，系统可能继续显示旧条目的开关已打开。若菜单提示需要权限，在权限列表中选中旧条目并点击「−」，再用「+」添加已安装的 App 并开启权限。菜单若仍显示旧状态，退出 App 后用 Finder 重新打开。
 - 运行 `./scripts/uninstall.sh` 停止登录启动项，并把 App 和启动配置移入系统回收站。辅助功能授权可在系统设置中撤销。
 
 ## 开发验证

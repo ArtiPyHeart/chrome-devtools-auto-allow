@@ -18,7 +18,7 @@ SWIFT_FLAGS=(-O -warnings-as-errors)
 # 安装脚本改动不影响 App 的签名，避免因此让 macOS 保存的授权失效。
 build_id="$(
   cd "$ROOT"
-  { printf '%s\n' "${SWIFT_FLAGS[@]}"; /usr/bin/shasum -a 256 Sources/*.swift Sources/Info.plist; } |
+  { printf '%s\n' "${SWIFT_FLAGS[@]}"; /usr/bin/shasum -a 256 Sources/*.swift Sources/Info.plist Sources/AppIcon.icns; } |
     /usr/bin/shasum -a 256
 )"
 if [[ -f "$APP/Contents/Resources/build-id" ]] &&
@@ -30,6 +30,7 @@ fi
 if $NEW_BUILD; then
   /bin/mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources"
   /bin/cp "$ROOT/Sources/Info.plist" "$STAGED_APP/Contents/Info.plist"
+  /bin/cp "$ROOT/Sources/AppIcon.icns" "$STAGED_APP/Contents/Resources/AppIcon.icns"
   /usr/bin/xcrun swiftc "${SWIFT_FLAGS[@]}" -module-cache-path "$STAGE/module-cache" \
     "$ROOT"/Sources/*.swift -o "$STAGED_APP/Contents/MacOS/CDPAutoAllow"
   /usr/bin/plutil -lint "$STAGED_APP/Contents/Info.plist"

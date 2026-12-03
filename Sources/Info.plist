@@ -6,6 +6,8 @@
     <string>CDPAutoAllow</string>
     <key>CFBundleIdentifier</key>
     <string>com.local.CDPAutoAllow</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleName</key>
     <string>CDP Auto Allow</string>
     <key>CFBundlePackageType</key>
